@@ -1,0 +1,6 @@
+version: "3"
+tasks:
+  default: { deps: [lint, test] }
+  build: { cmds: [go build -trimpath -o bin/gitproxy ./cmd/gitproxy] }
+  lint: { cmds: [go tool rubocop-go ., go vet ./...] }
+  test: { cmds: [go test -race ./...] }

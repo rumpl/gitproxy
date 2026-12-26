@@ -1,0 +1,14 @@
+# The layers of gitproxy. `task lint` enforces this file.
+module: github.com/rumpl/gitproxy
+layers:
+  - name: Command
+    purpose: Reads flags and serves. It holds no logic of its own.
+    patterns: [cmd/...]
+    allows: [Proxy]
+  - name: Proxy
+    purpose: Speaks git, decides by rules, and looks into pushes.
+    patterns: ["."]
+    allows: [Gate]
+  - name: Gate
+    purpose: Sessions, rules, credentials and the audit log. It does not know git.
+    patterns: [internal/gate]

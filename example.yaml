@@ -1,0 +1,38 @@
+# Everything is refused that no rule lets through. The first rule that fits decides.
+listen: 127.0.0.1:7010
+data: ~/.gitproxy                 # commits and folders, to see what a push changes
+
+upstreams:
+  github.com:
+    url: https://github.com
+    credential: {command: [gh, auth, token], refresh: 10m}   # or env, or file
+default: github.com               # /owner/name goes there, as does /github.com/owner/name
+
+admin:                            # opens sessions: POST /sessions
+  listen: 127.0.0.1:7011
+  token: {env: GITPROXY_ADMIN}
+
+audit:
+  file: ~/.gitproxy/audit.jsonl
+  max_size: 50MB
+  keep: 5
+  required: true                  # no log, no push
+
+# ask: {url: http://localhost:9000/ask, timeout: 5m}
+max_push: 500MB
+
+policies:
+  clean:                          # what no push may have
+    rules:
+      - {deny: push, content: "BEGIN [A-Z ]*PRIVATE KEY", message: There is a private key in this push.}
+      - {deny: push, file_over: 20MB, message: A file is too large.}
+
+  agent:
+    use: clean
+    rules:
+      - {allow: fetch}
+      - {deny: push, paths: [.github/**, "**/*.pem"], message: Leave these files alone.}
+      - {deny: push, commit_message_lacks: "(?m)^Signed-off-by: ", message: Sign off your commits.}
+      - {deny: push, merges: true, message: Rebase instead of merging.}
+      - {allow: [create, update], repos: "${repo}", refs: "${branch}", limit: {times: 20, per: 1h}}
+      - {ask: force, repos: "${repo}", refs: "${branch}"}
