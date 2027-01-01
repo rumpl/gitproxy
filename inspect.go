@@ -95,6 +95,9 @@ func (i *inspector) look(ctx context.Context, repo repository, login string, upd
 			return err
 		}
 	}
+	if err := i.complete(ctx, both, alone, repo, login, updates); err != nil {
+		return err
+	}
 	for _, u := range updates {
 		if u.Kind == remove {
 			continue
@@ -125,11 +128,7 @@ func (i *inspector) fetch(ctx context.Context, dir string, repo repository, logi
 		}
 	}
 	remote := git{dir: dir, env: loginEnv(repo.url, login)}
-	get := func(what ...string) error {
-		_, err := remote.run(ctx, nil, append([]string{"fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--filter=blob:none", "origin"}, what...)...)
-		return err
-	}
-	if err := get("+HEAD:" + mainRef); err != nil {
+	if err := remote.get(ctx, "+HEAD:"+mainRef); err != nil {
 		// An empty repository has no HEAD yet.
 		if head, errList := remote.run(ctx, nil, "ls-remote", "origin", "HEAD"); errList != nil || head != "" {
 			return fmt.Errorf("look at %s: %w", repo.name, err)
@@ -141,12 +140,60 @@ func (i *inspector) fetch(ctx context.Context, dir string, repo repository, logi
 		}
 		if _, err := g.run(ctx, nil, "cat-file", "-e", u.Old+"^{commit}"); err != nil {
 			// When it is gone, the server refuses the push anyway.
-			if err := get(u.Old); err != nil {
+			if err := remote.get(ctx, u.Old); err != nil {
 				return fmt.Errorf("look at %s of %s: %w", u.Ref, repo.name, err)
 			}
 		}
 	}
 	return nil
+}
+
+// complete gets the commits that a push leaves out because the server has them,
+// also when no branch here leads to them: they can come from a fork. They count
+// as new like all that is not in the main branch.
+func (i *inspector) complete(ctx context.Context, both, alone git, repo repository, login string, updates []*Update) error {
+	needed := map[string]bool{}
+	for _, u := range updates {
+		if u.Kind != remove {
+			needed[u.New] = true
+		}
+	}
+	list, err := alone.run(ctx, nil, "cat-file", "--batch-all-objects", "--batch-check=%(objectname) %(objecttype)")
+	if err != nil {
+		return err
+	}
+	for line := range strings.Lines(list) {
+		id, kind, _ := strings.Cut(strings.TrimSpace(line), " ")
+		if kind != "commit" {
+			continue
+		}
+		raw, err := alone.run(ctx, nil, "cat-file", "commit", id)
+		if err != nil {
+			return err
+		}
+		head, _, _ := strings.Cut(raw, "\n\n")
+		for line := range strings.SplitSeq(head, "\n") {
+			if parent, ok := strings.CutPrefix(line, "parent "); ok {
+				needed[parent] = true
+			}
+		}
+	}
+	remote := git{dir: both.dir, env: loginEnv(repo.url, login)}
+	for id := range needed {
+		if _, err := both.run(ctx, nil, "cat-file", "-e", id); err == nil {
+			continue
+		}
+		if err := remote.get(ctx, id); err != nil {
+			return fmt.Errorf("look at what the push to %s builds on: %w", repo.name, err)
+		}
+	}
+	return nil
+}
+
+// get fetches commits and folders, but no files.
+func (g git) get(ctx context.Context, what ...string) error {
+	_, err := g.run(ctx, nil, append([]string{"fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--filter=blob:none", "origin"}, what...)...)
+	return err
 }
 
 const mainRef = "refs/gitproxy/main"

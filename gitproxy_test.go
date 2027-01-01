@@ -197,6 +197,31 @@ func TestPushRules(t *testing.T) {
 	}
 }
 
+// A server offers the commits of its forks too, so a push can build on one that
+// no branch of the repository leads to.
+func TestPushOnACommitOfAFork(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, `
+    - {allow: fetch}
+    - {deny: push, paths: .github/**, message: Leave the workflows alone.}
+    - {allow: push}
+`)
+	fork := filepath.Join(filepath.Dir(w.origin), "fork.git")
+	w.git("", "clone", "-q", "--bare", w.origin, fork)
+	w.open("p", nil)
+	w.commit("upstream.txt", "x", "only in the fork")
+	w.git(w.clone, "push", "-q", fork, "HEAD:main")
+	w.commit("ours.txt", "x", "ours")
+	must(t, os.WriteFile(filepath.Join(w.origin, "objects", "info", "alternates"), []byte(filepath.Join(fork, "objects")+"\n"), 0o600))
+	w.pushed("HEAD~1:refs/heads/theirs", "HEAD:refs/heads/ours")
+
+	// What comes from there is judged like the rest.
+	w.commit(".github/workflows/ci.yml", "x", "ci")
+	w.git(w.clone, "push", "-q", fork, "HEAD:main")
+	w.commit("more.txt", "x", "more")
+	w.refused("Leave the workflows alone.", "HEAD:refs/heads/more")
+}
+
 func TestRepositoriesAndTokens(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "    - {allow: fetch, repos: other/*}\n")
